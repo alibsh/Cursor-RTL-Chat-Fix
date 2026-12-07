@@ -19,6 +19,14 @@
      *
      * We intentionally do NOT touch the whole DOM.
      */
+    var MARKDOWN_ROOT_SELECTOR = [
+        '.markdown-root',
+        '.anysphere-markdown-container-root',
+        '.markdown-section',
+        '.ui-markdown',
+        '.mg-md'
+    ].join(',');
+
     var CHAT_ROOTS = [
         '.ui-conversation-viewer',
         '.ui-turn-view',
@@ -26,13 +34,19 @@
         '.composer-ai-message',
         '.composer-human-message',
         '.composer-pane',
-        '.markdown-root',
-        '.anysphere-markdown-container-root',
-        '.markdown-section',
+        '[data-component="agent-composer"]',
+        '[data-component="agent-conversation-tiling"]',
+        '.agent-transcript-row',
+        '.agent-transcript-row-markdown',
+        MARKDOWN_ROOT_SELECTOR,
         '.ui-prompt-input',
         '.ui-prompt-input .ProseMirror',
+        '[data-component="prompt-input-editor"]',
+        '[data-component="prompt-input-editor"] .ProseMirror',
+        '.ui-prompt-input-editor__input',
         '.aislash-editor-input',
-        '.aislash-editor-input-readonly'
+        '.aislash-editor-input-readonly',
+        '[data-component="editor-panel"]'
     ].join(',');
 
     /*
@@ -212,6 +226,12 @@
                 applyDirection(block);
             }
         });
+
+        root.querySelectorAll('[data-find-block]').forEach(function (block) {
+            if (!isCode(block) && !isExcluded(block)) {
+                applyDirection(block);
+            }
+        });
     }
 
     /*
@@ -308,6 +328,37 @@
      * The table element is not targeted, so column order stays.
      * Code rules are fixed and always LTR.
      */
+    var MD_PREVIEW_SCOPES = [
+        '[data-component="file-tab-markdown-preview"]',
+        '[data-component="editor-panel"]'
+    ];
+
+    function appendPreviewScopeCss(css, scopeSelector, root) {
+        var scope = scopeSelector;
+        var path = root.getAttribute('data-file-path');
+
+        if (path && scopeSelector.indexOf('file-tab-markdown-preview') !== -1) {
+            scope += '[data-file-path="' + cssString(path) + '"]';
+        }
+
+        root.querySelectorAll('.ProseMirror').forEach(function (prose) {
+            if (prose.matches('.ui-prompt-input-editor__input')) return;
+
+            prose.querySelectorAll(TEXT_BLOCK_SELECTOR + ',ul,ol').forEach(function (el) {
+                if (isPreviewCode(el)) return;
+                if (!containsRTL(previewText(el))) return;
+
+                var blockPath = previewBlockPath(el, prose);
+
+                if (!blockPath) return;
+
+                css += scope + ' .ProseMirror > ' + blockPath + previewBlockDecl(el);
+            });
+        });
+
+        return css;
+    }
+
     function syncMarkdownPreviewCss() {
         var style = document.getElementById('cursor-rtl-md-preview');
 
@@ -317,34 +368,17 @@
             (document.head || document.documentElement).appendChild(style);
         }
 
-        var css =
-            '[data-component="file-tab-markdown-preview"] .ProseMirror pre,' +
-            '[data-component="file-tab-markdown-preview"] .ProseMirror pre code' +
-            '{direction:ltr!important;text-align:left!important;unicode-bidi:isolate!important}' +
-            '[data-component="file-tab-markdown-preview"] .ProseMirror :not(pre)>code' +
-            '{direction:ltr!important;unicode-bidi:isolate!important}';
+        var css = '';
 
-        document.querySelectorAll(
-            '[data-component="file-tab-markdown-preview"]'
-        ).forEach(function (root) {
-            var path = root.getAttribute('data-file-path');
-            var scope = '[data-component="file-tab-markdown-preview"]';
+        MD_PREVIEW_SCOPES.forEach(function (scopeSelector) {
+            css += scopeSelector + ' .ProseMirror pre,' +
+                scopeSelector + ' .ProseMirror pre code' +
+                '{direction:ltr!important;text-align:left!important;unicode-bidi:isolate!important}' +
+                scopeSelector + ' .ProseMirror :not(pre)>code' +
+                '{direction:ltr!important;unicode-bidi:isolate!important}';
 
-            if (path) {
-                scope += '[data-file-path="' + cssString(path) + '"]';
-            }
-
-            root.querySelectorAll('.ProseMirror').forEach(function (prose) {
-                prose.querySelectorAll(TEXT_BLOCK_SELECTOR + ',ul,ol').forEach(function (el) {
-                    if (isPreviewCode(el)) return;
-                    if (!containsRTL(previewText(el))) return;
-
-                    var blockPath = previewBlockPath(el, prose);
-
-                    if (!blockPath) return;
-
-                    css += scope + ' .ProseMirror > ' + blockPath + previewBlockDecl(el);
-                });
+            document.querySelectorAll(scopeSelector).forEach(function (root) {
+                css = appendPreviewScopeCss(css, scopeSelector, root);
             });
         });
 
@@ -387,6 +421,8 @@
             el.matches(
                 '.ui-prompt-input, ' +
                 '.ui-prompt-input .ProseMirror, ' +
+                '[data-component="prompt-input-editor"] .ProseMirror, ' +
+                '.ui-prompt-input-editor__input, ' +
                 '.aislash-editor-input, ' +
                 '.aislash-editor-input-readonly'
             )
@@ -402,20 +438,17 @@
         /*
          * User message
          */
-        if (root.matches('.composer-human-message')) {
-            processHumanMessage(root);
+        if (root.matches('.composer-human-message, [data-message-role="human"]')) {
+            var humanEl = root.matches('[data-message-role="human"]')
+                ? (root.querySelector('.mg-bubble-text') || root)
+                : root;
+            processHumanMessage(humanEl);
         }
 
         /*
          * AI / Markdown response
          */
-        if (
-            root.matches(
-                '.markdown-root, ' +
-                '.anysphere-markdown-container-root, ' +
-                '.markdown-section'
-            )
-        ) {
+        if (root.matches(MARKDOWN_ROOT_SELECTOR)) {
             processMarkdown(root);
         }
 
@@ -427,33 +460,34 @@
         /*
          * Nested Markdown containers
          */
-        root.querySelectorAll(
-            '.markdown-root, ' +
-            '.anysphere-markdown-container-root, ' +
-            '.markdown-section'
-        ).forEach(function (el) {
+        root.querySelectorAll(MARKDOWN_ROOT_SELECTOR).forEach(function (el) {
             processMarkdown(el);
         });
 
-        /*
-         * Nested human messages.
-         */
         root.querySelectorAll(
-            '.composer-human-message'
+            '.composer-human-message, [data-message-role="human"]'
         ).forEach(function (el) {
-            processHumanMessage(el);
+            var humanEl = el.matches('[data-message-role="human"]')
+                ? (el.querySelector('.mg-bubble-text') || el)
+                : el;
+            processHumanMessage(humanEl);
         });
 
-        /*
-         * Nested composers.
-         */
         root.querySelectorAll(
             '.ui-prompt-input, ' +
             '.ui-prompt-input .ProseMirror, ' +
+            '[data-component="prompt-input-editor"] .ProseMirror, ' +
+            '.ui-prompt-input-editor__input, ' +
             '.aislash-editor-input, ' +
             '.aislash-editor-input-readonly'
         ).forEach(function (el) {
             processComposer(el);
+        });
+
+        root.querySelectorAll('[data-component="editor-panel"] [data-find-block]').forEach(function (el) {
+            if (!isCode(el) && !isExcluded(el)) {
+                applyDirection(el);
+            }
         });
     }
 
